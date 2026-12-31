@@ -1,0 +1,20 @@
+name: verify-admin
+on: workflow_dispatch
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - run: |
+          export ADMIN_PASS_TEST='${{ secrets.ADMIN_PASS_TEST }}'
+          python3 - <<'PY'
+          import json, os, urllib.request
+          def req(url, data=None):
+              r = urllib.request.Request(url, data=json.dumps(data).encode() if data else None, headers={'Content-Type':'application/json'})
+              with urllib.request.urlopen(r, timeout=60) as resp:
+                  return json.load(resp)
+          h = req('https://inject007-diamonds.onrender.com/health')
+          print('health_ok=', h.get('ok'), 'persistence=', h.get('persistence'))
+          a = req('https://inject007-diamonds.onrender.com/api/admin/login', {'username':'admin','password':os.environ['ADMIN_PASS_TEST']})
+          print('admin_login_ok=', a.get('ok'), 'has_token=', bool(a.get('token')))
+          assert h.get('ok') is True and a.get('ok') is True
+          PY
