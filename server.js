@@ -19,10 +19,9 @@ function seed() {
     config: {
       vodafone: '',
       packages: [
-        { id: 'p1', diamonds: 100, price: 50 },
-        { id: 'p2', diamonds: 500, price: 230 },
-        { id: 'p3', diamonds: 1000, price: 440 },
-        { id: 'p4', diamonds: 5000, price: 2100 }
+        { id: 'p1', diamonds: 40000, price: 1000 },
+        { id: 'p2', diamonds: 80000, price: 2000 },
+        { id: 'p3', diamonds: 120000, price: 3000 }
       ]
     },
     orders: [],       // {id,code,device,gameId,name,phone,pkgId,diamonds,price,note,proof,status,adminNote,created,updated}
@@ -94,7 +93,6 @@ const srv = http.createServer(async (req, res) => {
     const pkg = db.config.packages.find(x => x.id === b.packageId);
     if (!gameId) return send(res, 400, { ok: false, message: 'اكتب ID الروم' });
     const requestedTime = String(b.requestedTime || '').trim();
-    if (!requestedTime) return send(res, 400, { ok: false, message: 'اختار الوقت' });
     if (!pkg) return send(res, 400, { ok: false, message: 'اختار باقة' });
     let proof = String(b.proof || '');
     if (proof.length > 2500000) return send(res, 400, { ok: false, message: 'صورة الإثبات كبيرة، صغّرها' });
@@ -122,20 +120,31 @@ const srv = http.createServer(async (req, res) => {
   if (p === '/api/orders/accept-time' && req.method === 'POST') {
     const o = db.orders.find(x => x.id === b.id && x.device === String(b.device || ''));
     if (!o) return send(res, 404, { ok: false, message: 'الطلب مش موجود' });
-    if (o.status !== 'approved') return send(res, 400, { ok: false, message: 'الطلب لسه ما اتوافقش عليه' });
+    if (o.status !== 'time_approved') return send(res, 400, { ok: false, message: 'الوقت لسه ما اتوافقش عليه' });
     o.timeAccepted = true; o.timeProposed = false; o.updated = Date.now(); save();
     return send(res, 200, { ok: true, order: pubOrder(o) });
   }
   if (p === '/api/orders/paid' && req.method === 'POST') {
     const o = db.orders.find(x => x.id === b.id && x.device === String(b.device || ''));
     if (!o) return send(res, 404, { ok: false, message: 'الطلب مش موجود' });
-    if (o.status !== 'approved' || !o.timeAccepted)
-      return send(res, 400, { ok: false, message: 'استنى الموافقة على الوقت قبل الدفع' });
+    if (o.status !== 'approved')
+      return send(res, 400, { ok: false, message: 'استنى موافقة الأدمن على الطلب قبل الدفع' });
     let proof = String(b.proof || '');
     if (proof.length > 2500000) return send(res, 400, { ok: false, message: 'صورة الإثبات كبيرة، صغّرها' });
     if (proof) o.proof = proof;
     if (typeof b.note === 'string' && b.note.trim()) o.note = b.note.trim();
     o.status = 'paid'; o.updated = Date.now(); save();
+    return send(res, 200, { ok: true, order: pubOrder(o) });
+  }
+  if (p === '/api/orders/time' && req.method === 'POST') {
+    const o = db.orders.find(x => x.id === b.id && x.device === String(b.device || ''));
+    if (!o) return send(res, 404, { ok: false, message: 'الطلب مش موجود' });
+    if (!['paid', 'awaiting_time', 'time_approved'].includes(o.status))
+      return send(res, 400, { ok: false, message: 'ادفع وارفع الإثبات الأول وبعدين اختار الوقت' });
+    const requestedTime = String(b.requestedTime || '').trim();
+    if (!requestedTime) return send(res, 400, { ok: false, message: 'اختار الوقت' });
+    o.requestedTime = requestedTime; o.approvedTime = ''; o.timeProposed = false; o.timeAccepted = false;
+    o.status = 'awaiting_time'; o.updated = Date.now(); save();
     return send(res, 200, { ok: true, order: pubOrder(o) });
   }
   if (p === '/api/support' && req.method === 'POST') {
@@ -175,16 +184,21 @@ const srv = http.createServer(async (req, res) => {
     if (p === '/api/admin/order/status') {
       const o = db.orders.find(x => x.id === b.id);
       if (!o) return send(res, 404, { ok: false, message: 'الطلب مش موجود' });
-      if (!['pending', 'approved', 'paid', 'in_room', 'done', 'rejected'].includes(b.status))
+      if (!['pending', 'approved', 'paid', 'awaiting_time', 'time_approved', 'in_room', 'done', 'rejected'].includes(b.status))
         return send(res, 400, { ok: false, message: 'حالة غلط' });
       o.status = b.status;
       if (b.status === 'approved') {
+        db.support.push({ id: 's' + Date.now().toString(36), device: o.device, name: '', from: 'admin',
+          message: '✅ اتوافق على طلبك ' + o.code + ' — افتح طلباتي، ادفع فودافون كاش وارفع اسكرين شوت الدفع',
+          created: Date.now() });
+      }
+      if (b.status === 'time_approved') {
         const t = String(b.approvedTime || '').trim();
         if (t && t !== o.requestedTime) { o.approvedTime = t; o.timeProposed = true; o.timeAccepted = false; }
         else { o.approvedTime = o.requestedTime; o.timeProposed = false; o.timeAccepted = true; }
         db.support.push({ id: 's' + Date.now().toString(36), device: o.device, name: '', from: 'admin',
-          message: o.timeProposed ? ('اقترحت وقت تاني لطلبك ' + o.code + ': ' + o.approvedTime + ' — افتح طلباتي ووافق عليه عشان تدفع')
-                                  : ('اتوافق على وقت طلبك ' + o.code + ': ' + o.approvedTime + ' — افتح طلباتي وادفع فودافون كاش'),
+          message: o.timeProposed ? ('اقترحت وقت تاني لطلبك ' + o.code + ': ' + o.approvedTime + ' — افتح طلباتي ووافق عليه')
+                                  : ('✅ اتوافق على وقت طلبك ' + o.code + ': ' + o.approvedTime + ' — استنى إشعار دخول الروم'),
           created: Date.now() });
       }
       if (b.status === 'in_room') {
