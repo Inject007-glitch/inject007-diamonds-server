@@ -5,7 +5,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - run: |
-          export ADMIN_PASS_TEST='${{ secrets.ADMIN_PASS_TEST }}'
+          export ADMIN_PASS_V3='${{ secrets.ADMIN_PASS_V3 }}'
           python3 - <<'PY'
           import json, os, urllib.request
           def req(url, data=None):
@@ -13,8 +13,12 @@ jobs:
               with urllib.request.urlopen(r, timeout=60) as resp:
                   return json.load(resp)
           h = req('https://inject007-diamonds.onrender.com/health')
-          print('health_ok=', h.get('ok'), 'persistence=', h.get('persistence'))
-          a = req('https://inject007-diamonds.onrender.com/api/admin/login', {'username':'admin','password':os.environ['ADMIN_PASS_TEST']})
+          print('health=', h)
+          a = req('https://inject007-diamonds.onrender.com/api/admin/login', {'username':'admin','password':os.environ['ADMIN_PASS_V3']})
           print('admin_login_ok=', a.get('ok'), 'has_token=', bool(a.get('token')))
-          assert h.get('ok') is True and a.get('ok') is True
+          c = req('https://inject007-diamonds.onrender.com/api/config')
+          print('config_keys=', list(c.keys()) if isinstance(c, dict) else type(c))
+          pkgs = c.get('packages') or (c.get('config') or {}).get('packages') or []
+          print('packages=', pkgs)
+          assert h.get('ok') is True and a.get('ok') is True and len(pkgs) > 0
           PY
